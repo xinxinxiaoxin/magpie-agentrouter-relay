@@ -3,19 +3,103 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AG Relay 恢复设置</title>
-  <script src="_magpie/bridge.js"></script>
-  <script src="settings.js" defer></script>
+  <meta name="ag-page" content="__PAGE_TOKEN__">
+  <meta name="color-scheme" content="light dark">
+  <title>AG Relay</title>
+  <script>
+    function setTheme(theme) {
+      if (typeof theme?.dark !== 'boolean') return;
+      const root = document.documentElement;
+      root.style.colorScheme = theme.dark ? 'dark' : 'light only';
+      root.toggleAttribute('data-wall', !!theme.wall);
+      for (const name of ['bg', 'card', 'pane', 'fg', 'muted', 'line', 'accent', 'accent-fg', 'green', 'amber', 'red', 'font', 'code']) {
+        root.style.setProperty('--magpie-' + name, theme.tokens?.[name] || '');
+      }
+    }
+    try { setTheme(JSON.parse(new URLSearchParams(location.hash.slice(1)).get('theme'))); } catch {}
+    addEventListener('message', event => {
+      if (event.source === parent && event.data?.magpie === 1 && event.data.event === 'theme') setTheme(event.data.data);
+    });
+  </script>
   <link rel="stylesheet" href="settings.css">
+  <script src="settings.js" defer></script>
 </head>
 <body>
-  <label for="retry-budget">最长重试等待（秒）</label>
-  <div class="controls">
-    <input id="retry-budget" type="number" min="1" max="300" step="1" required value="300" disabled aria-describedby="budget-help">
-    <button id="save" type="button" disabled>保存</button>
-    <button id="reset" type="button" disabled>恢复 300 秒</button>
-  </div>
-  <p id="budget-help">1–300 秒。限制失败后再次发送的时间，不截断正在正常输出的回复。时间太短时可能只发送一次。</p>
-  <p id="status" role="status" aria-live="polite">正在读取设置…</p>
+  <main>
+    <header>
+      <h1>AG Relay</h1>
+      <div class="connection" id="connection" role="status"><span class="dot"></span><span id="connectionText">正在连接</span></div>
+    </header>
+    <p id="connectionError" role="alert" hidden>
+      <span id="errorText"></span>
+      <button id="reload" type="button" hidden>重新加载</button>
+    </p>
+
+    <section aria-labelledby="route-title" class="section">
+      <div class="section-heading"><h2 id="route-title">接入地址</h2></div>
+      <div class="endpoint">
+        <code id="baseURL">正在读取…</code>
+        <button id="copy" class="copy" type="button" disabled aria-live="polite">复制</button>
+      </div>
+      <p id="portNotice" hidden>当前端口与默认值不同，请核对供应商的「API 地址」。</p>
+      <details class="help">
+        <summary>如何接入 AgentRouter</summary>
+        <ol>
+          <li>在喜鹊编辑 AgentRouter 原生供应商，找到模型的「API 地址」。使用多个协议时，展开「更多端点」分别填写。</li>
+          <li><strong>OpenAI / Responses</strong> 直接粘贴复制的地址，保留 <code>/v1</code>。</li>
+          <li><strong>原生 Anthropic Messages</strong> 填根地址，去掉末尾的 <code>/v1</code>。喜鹊会自动追加 <code>/v1/messages</code>。</li>
+          <li>保存供应商设置。端口变化后，重新复制并更新对应地址。</li>
+          <li>保留喜鹊的原生重试设置。单账号可将「迟迟不出字」留空，给连续限流留出等待时间。</li>
+        </ol>
+        <p class="help-note">模型名、密钥、UA、余额查询和计费在原生供应商里设置。余额查询使用站点地址。</p>
+      </details>
+    </section>
+
+    <section aria-labelledby="retry-title" class="section">
+      <div class="section-heading"><h2 id="retry-title">429 重试</h2></div>
+      <p class="retry-note">只重试临时 429，其他错误由喜鹊处理。</p>
+      <fieldset id="settings" class="surface" aria-labelledby="retry-title" disabled>
+        <label class="field">
+          <span class="field-copy"><strong>额外重试</strong><small>每条请求 0–100 次，填 0 关闭</small></span>
+          <span class="field-input"><input id="maxRetries" type="number" min="0" max="100" step="1" required>次</span>
+        </label>
+        <label class="field">
+          <span class="field-copy"><strong>最短等待</strong><small>1–30 秒，以上游要求的更长时间为准</small></span>
+          <span class="field-input"><input id="interval" type="number" min="1" max="30" step="0.001" required>秒</span>
+        </label>
+        <label class="field">
+          <span class="field-copy"><strong>总等待预算</strong><small>从首次发送起，限 1–600 秒内重试</small></span>
+          <span class="field-input"><input id="budgetSeconds" type="number" min="1" max="600" step="1" required>秒</span>
+        </label>
+        <div class="form-footer">
+          <p id="notice" class="notice" role="status">正在读取设置…</p>
+          <button id="save" class="primary" type="button" disabled>保存设置</button>
+        </div>
+      </fieldset>
+    </section>
+
+    <section aria-labelledby="history-title" class="section">
+      <div class="section-heading">
+        <h2 id="history-title">最近请求</h2>
+        <label class="filter"><input id="limitedOnly" type="checkbox" checked>只看限流</label>
+      </div>
+      <p class="retry-note">同一行只统计插件重试。喜鹊重发会另记一行。</p>
+      <div class="history surface">
+        <table id="records" aria-labelledby="history-title" hidden>
+          <thead><tr><th scope="col">模型 / 时间</th><th scope="col">限流</th><th scope="col">累计等待</th><th scope="col">结果</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table>
+        <template id="record">
+          <tr>
+            <td><span class="model"></span><time></time></td>
+            <td></td>
+            <td></td>
+            <td><span class="result"></span><small></small></td>
+          </tr>
+        </template>
+        <p id="empty" class="empty">正在读取请求…</p>
+      </div>
+    </section>
+  </main>
 </body>
 </html>
